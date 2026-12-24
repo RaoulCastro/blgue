@@ -9,13 +9,15 @@
   };
 
   const FINAL_DELAY = 1500;
+  const MOVE_DELAY = 400;
   const FOLLOW_SPEED = 0.15;
   const MOVE_THRESHOLD = 4;
+  const SIDE_GAP = 28;
 
-  const EGG_INTERVAL = 350;  // ms entre deux œufs
+  const EGG_INTERVAL = 350;
   const MAX_EGGS = 40;
   const GRAVITY = 0.6;
-  const EGG_LIFETIME = 6000; // ms avant disparition
+  const EGG_LIFETIME = 6000;
 
   const sticker = document.getElementById("sticker");
   const eggsLayer = document.getElementById("eggs");
@@ -28,10 +30,12 @@
     y: window.innerHeight / 2,
     targetX: window.innerWidth / 2,
     targetY: window.innerHeight / 2,
-    pressed: false,
-    movedWhilePressed: false,
+    active: false,
+    hover: false,
+    moved: false,
     lastX: 0,
     lastY: 0,
+    activeSince: 0,
     movingSince: 0,
     mode: "base",
     lastEgg: 0,
@@ -50,6 +54,21 @@
   function clearEggs() {
     eggs.forEach((egg) => egg.el.remove());
     eggs.length = 0;
+  }
+
+  function setTargetBeside(clientX, clientY) {
+    const w = sticker.offsetWidth || 200;
+    const h = sticker.offsetHeight || 200;
+    const placeRight = clientX < window.innerWidth / 2;
+    const offsetX = w * 0.55 + SIDE_GAP;
+    let targetX = placeRight ? clientX + offsetX : clientX - offsetX;
+    const halfW = w / 2;
+    const halfH = h / 2;
+    targetX = Math.min(window.innerWidth - halfW, Math.max(halfW, targetX));
+    let targetY = clientY;
+    targetY = Math.min(window.innerHeight - halfH, Math.max(halfH, targetY));
+    state.targetX = targetX;
+    state.targetY = targetY;
   }
 
   function spawnEgg() {
@@ -100,49 +119,78 @@
     }
   }
 
-  function onDown(e) {
-    state.pressed = true;
-    state.movedWhilePressed = false;
+  function isHoverPointer(e) {
+    return e.pointerType === "mouse" || e.pointerType === "pen";
+  }
+
+  function engage(e) {
+    setTargetBeside(e.clientX, e.clientY);
+    if (state.active) return;
+    state.active = true;
+    state.moved = false;
+    state.activeSince = performance.now();
     state.movingSince = 0;
     state.lastX = e.clientX;
     state.lastY = e.clientY;
-    state.targetX = e.clientX;
-    state.targetY = e.clientY;
     setMode("touched");
-    try { sticker.setPointerCapture?.(e.pointerId); } catch (_) {}
-    e.preventDefault();
   }
 
-  function onMove(e) {
-    state.targetX = e.clientX;
-    state.targetY = e.clientY;
-    if (!state.pressed) return;
+  function release() {
+    state.active = false;
+    state.hover = false;
+    state.moved = false;
+    state.activeSince = 0;
+    state.movingSince = 0;
+    setMode("base");
+  }
 
+  function noteMovement(e) {
     const dist = Math.hypot(e.clientX - state.lastX, e.clientY - state.lastY);
     if (dist > MOVE_THRESHOLD) {
-      if (!state.movedWhilePressed) {
-        state.movedWhilePressed = true;
+      if (!state.moved) {
+        state.moved = true;
         state.movingSince = performance.now();
-        setMode("moving");
+        if (state.mode === "touched") setMode("moving");
       }
       state.lastX = e.clientX;
       state.lastY = e.clientY;
     }
   }
 
-  function onUp() {
-    state.pressed = false;
-    state.movedWhilePressed = false;
-    state.movingSince = 0;
-    setMode("base");
+  function onDown(e) {
+    if (isHoverPointer(e)) state.hover = true;
+    engage(e);
+    e.preventDefault();
   }
 
-  window.addEventListener("pointerdown", (e) => {
-    if (e.target === sticker) onDown(e);
-  }, { passive: false });
+  function onMove(e) {
+    if (isHoverPointer(e)) {
+      state.hover = true;
+      engage(e);
+      noteMovement(e);
+      return;
+    }
+    if (!state.active) return;
+    setTargetBeside(e.clientX, e.clientY);
+    noteMovement(e);
+  }
+
+  function onUp(e) {
+    if (isHoverPointer(e)) return;
+    release();
+  }
+
+  window.addEventListener("pointerdown", onDown, { passive: false });
   window.addEventListener("pointermove", onMove, { passive: true });
   window.addEventListener("pointerup", onUp);
   window.addEventListener("pointercancel", onUp);
+  window.addEventListener("pointerleave", (e) => {
+    if (e.target === document.documentElement || e.target === document.body) {
+      release();
+    }
+  });
+  document.addEventListener("mouseleave", release);
+  window.addEventListener("blur", release);
   window.addEventListener("contextmenu", (e) => e.preventDefault());
 
   function loop(now) {
@@ -160,11 +208,18 @@
     sticker.style.transform =
       `translate(${state.x - w / 2}px, ${state.y - h / 2}px) rotate(${tilt}deg)`;
 
+    if (state.active && state.mode === "touched") {
+      const elapsed = now - state.activeSince;
+      if (state.moved || elapsed > MOVE_DELAY) {
+        if (!state.movingSince) state.movingSince = state.activeSince;
+        setMode("moving");
+      }
+    }
+
     if (
-      state.pressed &&
+      state.active &&
       state.mode === "moving" &&
-      state.movingSince &&
-      now - state.movingSince > FINAL_DELAY
+      now - state.activeSince > FINAL_DELAY
     ) {
       setMode("final");
       state.lastEgg = now;

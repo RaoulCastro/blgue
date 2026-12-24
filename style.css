@@ -19,8 +19,8 @@ html, body {
   width: min(40vmin, 300px);
   height: auto;
   will-change: transform;
-  cursor: pointer;
-  pointer-events: auto;
+  cursor: default;
+  pointer-events: none;
   z-index: 6;
 }
 
